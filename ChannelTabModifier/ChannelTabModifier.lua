@@ -7,6 +7,8 @@ local minimapButton
 local rows = {}
 local installedHooks = {}
 local originalTabColors = {}
+local refreshQueued = false
+local GetSavedTab
 
 local COLORS = {
     background = {0.035, 0.045, 0.065, 0.98},
@@ -58,6 +60,58 @@ end
 
 local function GetTab(index)
     return _G["ChatFrame" .. index .. "Tab"]
+end
+
+local function GetEllesmereChat()
+    local eui = _G.EllesmereUI
+    local modules = eui and eui._ModuleNS
+    local namespace = modules and modules.EllesmereUIChat
+    local chat = namespace and namespace.ECHAT
+    if not (namespace and chat and namespace._chatTabStrip) then
+        return nil
+    end
+    if namespace.ChatBlizzTabs and namespace.ChatBlizzTabs() then
+        return nil
+    end
+    return namespace, chat
+end
+
+local function VisitEllesmereGhosts(parent, callback)
+    if not (parent and parent.GetChildren) then
+        return
+    end
+
+    local children = {parent:GetChildren()}
+    for _, child in ipairs(children) do
+        if child.state and child.state.cf and child._fs then
+            callback(child, child.state.cf)
+        end
+        VisitEllesmereGhosts(child, callback)
+    end
+end
+
+local function ApplyEllesmereTabs(namespace)
+    VisitEllesmereGhosts(namespace._chatTabStrip, function(ghost, chatFrame)
+        local index = chatFrame.GetID and chatFrame:GetID()
+        local originalName = index and GetOriginalName(index)
+        if not originalName then
+            return
+        end
+
+        local savedTab = GetSavedTab(index, originalName)
+        local customName = (savedTab and savedTab.name) or CTMDB.names[originalName]
+        local customColor = (savedTab and savedTab.color) or (CTMDB.colors and CTMDB.colors[originalName])
+
+        if customName and customName ~= "" then
+            ghost._fs:SetText(customName)
+        end
+        if customColor then
+            ghost._fs:SetTextColor(customColor.r, customColor.g, customColor.b, customColor.a or 1)
+            if ghost._glow then
+                ghost._glow:SetVertexColor(customColor.r, customColor.g, customColor.b)
+            end
+        end
+    end)
 end
 
 local function ResizeTabToLabel(tab, label)
@@ -121,7 +175,7 @@ local function ApplyCustomTabAppearance(tab, label, color)
     tab:SetAlpha(opacity)
 end
 
-local function GetSavedTab(index, originalName)
+GetSavedTab = function(index, originalName)
     local savedTab = CTMDB.tabs and CTMDB.tabs[index]
     if savedTab and savedTab.originalName == originalName then
         return savedTab
@@ -163,6 +217,12 @@ function CTM:ApplyNames()
         return
     end
 
+    local ellesmereNamespace = GetEllesmereChat()
+    if ellesmereNamespace then
+        ApplyEllesmereTabs(ellesmereNamespace)
+        return
+    end
+
     for index = 1, GetMaxChatWindows() do
         local originalName = GetOriginalName(index)
         local tab = GetTab(index)
@@ -178,6 +238,25 @@ function CTM:ApplyNames()
             ApplyTabColor(index, originalName, tab, label)
         end
     end
+end
+
+local function QueueApplyNames()
+    if refreshQueued then
+        return
+    end
+    refreshQueued = true
+    C_Timer.After(0, function()
+        refreshQueued = false
+        CTM:ApplyNames()
+    end)
+end
+
+local function RefreshNames()
+    local _, ellesmereChat = GetEllesmereChat()
+    if ellesmereChat and ellesmereChat.TabsRefresh then
+        ellesmereChat.TabsRefresh()
+    end
+    QueueApplyNames()
 end
 
 local function StyleButton(button, accent)
@@ -406,7 +485,7 @@ local function SaveSettings()
         PersistRow(row)
     end
 
-    CTM:ApplyNames()
+    RefreshNames()
     if settingsFrame then
         settingsFrame.Status:SetText("Changes saved")
         settingsFrame.Status:SetTextColor(0.36, 0.86, 0.58, 1)
@@ -631,13 +710,14 @@ local function CreateMinimapButton()
 end
 
 local function InstallHooks()
-    local function RefreshAfterBlizzardUpdate()
-        CTM:ApplyNames()
+    local namespace, ellesmereChat = GetEllesmereChat()
+    if not (namespace and ellesmereChat) then
+        return
     end
 
-    for _, functionName in ipairs({"FCF_SetWindowName", "FCF_OpenNewWindow", "FCF_DockFrame", "FCF_DockUpdate"}) do
-        if not installedHooks[functionName] and type(_G[functionName]) == "function" then
-            hooksecurefunc(functionName, RefreshAfterBlizzardUpdate)
+    for _, functionName in ipairs({"TabsRefresh", "TabsRefreshNow"}) do
+        if not installedHooks[functionName] and type(ellesmereChat[functionName]) == "function" then
+            hooksecurefunc(ellesmereChat, functionName, QueueApplyNames)
             installedHooks[functionName] = true
         end
     end
@@ -663,40 +743,42 @@ end
 CTM:SetScript("OnEvent", function(self, event, ...)
     if event == "ADDON_LOADED" then
         local loadedAddon = ...
-        if loadedAddon ~= ADDON_NAME then
-            return
+        if loadedAddon == ADDON_NAME then
+            InitializeDatabase()
+            CreateSettingsFrame()
+            CreateMinimapButton()
+            InstallHooks()
+        elseif loadedAddon == "EllesmereUIChat" and CTMDB then
+            InstallHooks()
+            RefreshNames()
         end
-
-        InitializeDatabase()
-        CreateSettingsFrame()
-        CreateMinimapButton()
+    elseif event == "PLAYER_LOGIN" or event == "PLAYER_ENTERING_WORLD" then
         InstallHooks()
-        self:UnregisterEvent("ADDON_LOADED")
-    elseif event == "PLAYER_LOGIN" then
+        QueueApplyNames()
+    elseif event == "UPDATE_CHAT_WINDOWS" or event == "UPDATE_FLOATING_CHAT_WINDOWS" then
         InstallHooks()
-        self:ApplyNames()
-    elseif event == "PLAYER_ENTERING_WORLD" then
-        InstallHooks()
-        self:ApplyNames()
+        QueueApplyNames()
     end
 end)
 
 CTM:RegisterEvent("ADDON_LOADED")
 CTM:RegisterEvent("PLAYER_LOGIN")
 CTM:RegisterEvent("PLAYER_ENTERING_WORLD")
+CTM:RegisterEvent("UPDATE_CHAT_WINDOWS")
+CTM:RegisterEvent("UPDATE_FLOATING_CHAT_WINDOWS")
 
 SLASH_CHANNELTABMODIFIER1 = "/ctm"
 SLASH_CHANNELTABMODIFIER2 = "/channelnames"
 SlashCmdList.CHANNELTABMODIFIER = function(message)
     message = strtrim(message or ""):lower()
     if message == "refresh" then
-        CTM:ApplyNames()
+        RefreshNames()
         print("|cff31b8ebCTM:|r Chat tab settings refreshed.")
     elseif message == "reset" then
         wipe(CTMDB.names)
         wipe(CTMDB.colors)
         wipe(CTMDB.tabs)
-        CTM:ApplyNames()
+        RefreshNames()
         if settingsFrame and settingsFrame:IsShown() then
             PopulateSettings()
         end

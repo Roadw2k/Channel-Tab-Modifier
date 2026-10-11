@@ -11,6 +11,7 @@ Channel Tab Modifier provides a clean, movable settings panel where you can cust
 - Adjust tab opacity through the color picker
 - Restore individual tabs or all tabs to their original appearance
 - Automatically reapply customizations after Blizzard updates the chat dock
+- Compatible with EllesmereUI's overhauled chat tabs
 - Movable minimap button with a saved position
 - Lightweight implementation with no external dependencies
 
@@ -72,7 +73,10 @@ Configuration is stored in the account-wide `CTMDB` saved-variable table and per
 
 - World of Warcraft Retail
 - Addon interface version: `120100`
+- Native Blizzard chat tabs and EllesmereUI Chat
 - No external libraries required
+
+When EllesmereUI's custom chat style is active, Channel Tab Modifier updates EllesmereUI's display-only ghost labels instead of modifying Blizzard's hidden chat tabs. Refreshes are deferred to avoid tainting WoW's protected temporary-whisper and dock-update paths.
 
 If World of Warcraft marks the addon as out of date after a game update, the addon may still work when **Load out of date AddOns** is enabled, but compatibility is not guaranteed until it has been tested against that client version.
 
