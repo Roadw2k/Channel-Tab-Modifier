@@ -1,4 +1,4 @@
-## Interface: 120107
+## Interface: 120200, 120107
 ## Title: Channel Tab Modifier
 ## Notes: Customize chat tab names, colors, and opacity with a modern settings panel.
 ## Author: Roadw2k
